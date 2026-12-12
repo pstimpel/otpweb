@@ -74,7 +74,7 @@ Just git clone this repo, and overwrite your installation with the files from th
 
 ### Security explained, and possible issues
 
-All relevant data are enrypted by AES-256-CBC. Each data row has its own random "IV". The decryption happens using your hashed password. The password it stored nowhere, except in the session variable at the webserver. So yes, if someone can read your session, he/she might be able to decrypt the database entries - given this person has access to the database as well. 
+All relevant data are enrypted by AES-256-CBC. Each date cell has its own random "IV". The decryption happens using your hashed password. The password it stored nowhere, except in the session variable at the webserver. So yes, if someone can read your session, he/she might be able to decrypt the database entries - given this person has access to the database as well. 
 
 I think this is a quite reasonable level of security for TOTPs, given an intruder would need the other credentials like usernames and passwords of that other webpage, to break into an 2FA secured web application.
 
