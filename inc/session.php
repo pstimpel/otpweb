@@ -26,9 +26,11 @@ class Session
 
         $pass = $_POST[$_POST['passwordrelation']];
         $_SESSION['otp_pwd_hash'] = base64_encode(hash("sha256", $pass, true));
-        $_SESSION['otp_loginvaliduntil'] = Session::otpnow() + Session::SESSION_LIFETIME_SECONDS;
-        $_SESSION['otp_checkhash'] = sha1($pass);
         if(Db::migrateDatabase()) {
+            Db::getOtpValues(0);
+            session_regenerate_id(true);
+            $_SESSION['otp_loginvaliduntil'] = Session::otpnow() + Session::SESSION_LIFETIME_SECONDS;
+            $_SESSION['otp_checkhash'] = sha1($pass);
             Otp::relocate("index.php?hint=Welcome");
         } else {
             die("called for database migration, but failed");
@@ -53,9 +55,19 @@ class Session
      */
     public static function logoff()
     {
-        $_SESSION['otp_pwd_hash'] = '';
-        $_SESSION['otp_loginvaliduntil'] = 0;
+        $_SESSION = array();
 
+        $params = session_get_cookie_params();
+        setcookie(session_name(), '', array(
+            'expires'  => time() - 3600,
+            'path'     => $params['path'],
+            'domain'   => $params['domain'],
+            'secure'   => $params['secure'],
+            'httponly' => $params['httponly'],
+            'samesite' => $params['samesite'],
+        ));
+
+        session_destroy();
         Otp::relocate("index.php");
     }
 
@@ -129,6 +141,56 @@ class Session
 
             return "600";
 
+        }
+    }
+
+    /**
+     * Returns the token of this session, creates it on first use
+     *
+     * @return string 64 hex chars
+     */
+    public static function csrfToken(): string
+    {
+        if (!isset($_SESSION['otp_csrf'])) {
+            $_SESSION['otp_csrf'] = bin2hex(random_bytes(32));
+        }
+        if (!is_string($_SESSION['otp_csrf'])) {
+            $_SESSION['otp_csrf'] = bin2hex(random_bytes(32));
+        }
+        return $_SESSION['otp_csrf'];
+    }
+
+    /**
+     * Stops the request unless it is a POST carrying the session token,
+     * either as form field csrf_token or as header X-CSRF-Token
+     */
+    public static function requireCsrf()
+    {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            die("Invalid request");
+        }
+
+        $sent = '';
+        if (isset($_POST['csrf_token'])) {
+            $sent = $_POST['csrf_token'];
+        } else {
+            if (isset($_SERVER['HTTP_X_CSRF_TOKEN'])) {
+                $sent = $_SERVER['HTTP_X_CSRF_TOKEN'];
+            }
+        }
+
+        if (!is_string($sent)) {
+            http_response_code(403);
+            die("Invalid request");
+        }
+        if (!isset($_SESSION['otp_csrf'])) {
+            http_response_code(403);
+            die("Invalid request");
+        }
+        if (!hash_equals($_SESSION['otp_csrf'], $sent)) {
+            http_response_code(403);
+            die("Invalid request");
         }
     }
 

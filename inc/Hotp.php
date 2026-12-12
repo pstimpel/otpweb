@@ -22,7 +22,7 @@ class Hotp
         return $code;
     }
 
-    private function packCounter($counter)
+    private function packCounter($counter): string
     {
         // the counter value can be more than one byte long,
         // so we need to pack it down properly.
@@ -42,7 +42,7 @@ class Hotp
         return $bin_counter;
     }
 
-    private function genHTOPValue($hash, $length)
+    private function genHTOPValue($hash, $length): int
     {
         // store calculate decimal
         $hmac_result = [];
@@ -62,7 +62,7 @@ class Hotp
         return $code % pow(10, $length);
     }
 
-    public static function GenerateSecret($length = 16)
+    public static function GenerateSecret($length = 16): string
     {
         if ($length % 8 != 0) {
             throw new \Exception("Length must be a multiple of 8");

@@ -147,6 +147,10 @@ class Db
                     'totp_version' => $version
                 ));
                 
+            } else {
+                //decrypt failed, loggoff, destroy session.
+                Session::logoff();
+                
             }
         }
 
@@ -254,9 +258,10 @@ class Db
             if($res===false) {
                 die("Migration of database failed");
             }
+            $dbversion = Db::getLatestDBVersion();   // NEU: Version nach jedem Schritt neu lesen
         }
         if($dbversion < Version::DBVERSION_EXPECTED) {
-            Otp::relocate("index.php?action=logoff?hint=".urlencode("Too many migration steps. Please login again to finish database migration"));
+            Session::logoff();
         }
         return true;
     }
@@ -268,16 +273,29 @@ class Db
     {
         global $db;
 
-        if(!Image::checkIconFolder()) {
-            die("Need to create folder ".Image::ICON_DIRECTORY." and ".Image::ICON_DIRECTORY."raw/, but could not");
+        if (!Image::checkIconFolder()) {
+            die("Need to create folder " . Image::ICON_DIRECTORY . " and " . Image::ICON_DIRECTORY . "raw/, but could not");
         }
 
-        if(!Image::checkUploadFolder()) {
-            die("Need to create folder ".Image::UPLOAD_DIRECTORY.", but could not");
+        if (!Image::checkUploadFolder()) {
+            die("Need to create folder " . Image::UPLOAD_DIRECTORY . ", but could not");
         }
 
         if (file_exists(__DIR__ . '/../database.php')) {
-            die("DB set already, abort! In case you want to create a new database setup, remove " . __DIR__ . "/database.php first");
+            die("DB set already, abort!");
+        }
+
+        $fields = array('dbserver', 'dbport', 'dbname', 'dbuser', 'dbpass');
+        foreach ($fields as $field) {
+            if (!isset($_POST[$field])) {
+                die("Missing data, please try again");
+            }
+            if (!is_string($_POST[$field])) {
+                die("Missing data, please try again");
+            }
+            if (strlen($_POST[$field]) == 0) {
+                die("Missing data, please try again");
+            }
         }
 
         $dbserver = $_POST['dbserver'];
@@ -286,55 +304,57 @@ class Db
         $user = $_POST['dbuser'];
         $pass = $_POST['dbpass'];
 
-        if (strlen($dbserver) > 0 && strlen($port) > 0 && strlen($dbname) > 0 && strlen($user) > 0 && strlen($pass) > 0) {
-
-            try {
-                $db = new PDO("pgsql:host=" . $dbserver . ";port=" . $port . ";dbname=" . $dbname, $user, $pass);
-                //$db->exec("set names utf8");
-
-
-                $fileres = Db::writeDBSetup($dbserver, $port, $dbname, $user, $pass);
-
-                if($fileres===false) {
-                    die("<br>We found a previous database and database entries, abort!");
-                }
-
-
-                $DBVersion = Db::getLatestDBVersion();
-                if ($DBVersion < 1) {
-                    $res = Db::setupDBVersion($user, 1);
-                    if($res === false) {
-                        try {
-                            unlink(__DIR__ . '/../database.php');
-                        } catch (Exception $ex) {
-
-                        }
-                        die("<br>Creating database scheme failed, abort!");
-                    }
-                } else {
-                    try {
-                        unlink(__DIR__ . '/../database.php');
-                    } catch (Exception $ex) {
-
-                    }
-                    die("<br>We found a previous database and database entries, abort!");
-                }
-                session_abort();
-                session_destroy();
-
-                header("Location: index.php");
-                exit;
-
-            } catch (PDOException $exception) {
-                echo "Connection error: " . $exception->getMessage();
-                die("<br>Connection failed, please check if database is reachable, and database name and user exist");
-            }
-
-        } else {
-            die("Missing data, please try again");
+        // Host: Name, IPv4 oder IPv6, keine ; oder Leerzeichen
+        if (!preg_match('/^[A-Za-z0-9.\-:\[\]]{1,253}$/', $dbserver)) {
+            die("Invalid database server");
         }
-    }
+        if (!ctype_digit($port)) {
+            die("Invalid port");
+        }
+        if ((int)$port < 1) {
+            die("Invalid port");
+        }
+        if ((int)$port > 65535) {
+            die("Invalid port");
+        }
+        // Datenbank: gültiger PostgreSQL-Bezeichner
+        if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]{0,62}$/', $dbname)) {
+            die("Invalid database name");
+        }
+        // User: Buchstabe oder _ am Anfang, danach auch Ziffern und -
+        if (!preg_match('/^[A-Za-z_][A-Za-z0-9_-]{0,62}$/', $user)) {
+            die("Invalid database user");
+        }
+        // Passwort bleibt frei, var_export() in writeDBSetup() quotet korrekt
 
+        try {
+            $db = new PDO("pgsql:host=" . $dbserver . ";port=" . $port . ";dbname=" . $dbname, $user, $pass);
+        } catch (PDOException $exception) {
+            error_log("otpweb dbsetup: " . $exception->getMessage());
+            die("Connection failed, please check if database is reachable, and database name and user exist");
+        }
+
+        $DBVersion = Db::getLatestDBVersion();
+        if ($DBVersion >= 1) {
+            die("We found a previous database and database entries, abort!");
+        }
+
+        $res = Db::setupDBVersion($user, 1);
+        if ($res === false) {
+            die("Creating database scheme failed, abort!");
+        }
+
+        // Konfiguration erst schreiben, wenn das Schema steht
+        if (!Db::writeDBSetup($dbserver, $port, $dbname, $user, $pass)) {
+            die("Could not write database.php, please check write permissions");
+        }
+
+        session_unset();
+        session_destroy();
+
+        header("Location: index.php");
+        exit;
+    }
     /**
      * Creates database.php file
      *

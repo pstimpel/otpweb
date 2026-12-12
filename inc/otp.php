@@ -105,43 +105,75 @@ class Otp
      *
      */
     public static function restoreupload() {
-        //load contens from restore file
+        //check upload
+        if (!isset($_FILES['file']['tmp_name']) || !isset($_FILES['file']['error'])) {
+            die("No file uploaded");
+        }
+        if ($_FILES['file']['error'] !== UPLOAD_ERR_OK) {
+            die("Upload failed");
+        }
+
+        //load contents from restore file
         $json = file_get_contents($_FILES['file']['tmp_name']);
         $data = json_decode($json, true);
 
-        //checxk, if this is a valid otpweb file
-        if(!isset($data['totp'][0]['totp_icon_b64'])) {
+        //check, if this is a valid otpweb file
+        if (!is_array($data)) {
             die("No valid OTPWEB backup, it seems");
+        }
+        if (!isset($data['totp'][0]['totp_icon_b64'])) {
+            die("No valid OTPWEB backup, it seems");
+        }
+        if (!isset($data['icons']) || !is_array($data['icons'])) {
+            die("No valid OTPWEB backup, icons missing");
+        }
+
+        //check all icons BEFORE deleting anything
+        foreach ($data['icons'] as $icon) {
+            if (!isset($icon['icon_name']) || !isset($icon['icon_b64'])) {
+                die("No valid OTPWEB backup, incomplete icon");
+            }
+            if (!is_string($icon['icon_name']) || !is_string($icon['icon_b64'])) {
+                die("No valid OTPWEB backup, invalid icon");
+            }
+            if (!Image::isValidIconName($icon['icon_name'])) {
+                die("No valid OTPWEB backup, invalid icon name");
+            }
         }
 
         //delete all icons
         Image::deleteAllIcons();
 
-        if($_POST['overwritedb']=='yes') {
+        $overwrite = false;
+        if (isset($_POST['overwritedb'])) {
+            if ($_POST['overwritedb'] === 'yes') {
+                $overwrite = true;
+            }
+        }
+        if ($overwrite) {
             //delete all db data from totp if users choice was to do so
             Db::deleteAllEntries();
         }
 
         //recreate Icons
         $failed_icons = false;
-        for($i=0;$i<sizeof($data['icons']); $i++) {
-            $res = Image::createIconFromStream($data['icons'][$i]['icon_name'], $data['icons'][$i]['icon_b64']);
-            if(!$res) {
+        foreach ($data['icons'] as $icon) {
+            $res = Image::createIconFromStream($icon['icon_name'], $icon['icon_b64']);
+            if (!$res) {
                 $failed_icons = true;
             }
         }
 
-
         //recreate database entries
         $failed_totp = false;
-        for($i=0;$i<sizeof($data['totp']); $i++) {
-            if(!isset($data['totp'][$i]['totp_description_iv_b64'])) {
+        for ($i = 0; $i < sizeof($data['totp']); $i++) {
+            if (!isset($data['totp'][$i]['totp_description_iv_b64'])) {
                 $data['totp'][$i]['totp_description_iv_b64'] = $data['totp'][$i]['totp_iv_b64'];
             }
-            if(!isset($data['totp'][$i]['totp_icon_iv_b64'])) {
+            if (!isset($data['totp'][$i]['totp_icon_iv_b64'])) {
                 $data['totp'][$i]['totp_icon_iv_b64'] = $data['totp'][$i]['totp_iv_b64'];
             }
-            if(!isset($data['totp'][$i]['totp_version'])) {
+            if (!isset($data['totp'][$i]['totp_version'])) {
                 $data['totp'][$i]['totp_version'] = 2; //fix, since we introduced this with V2
             }
             $res = Db::dbStoreTOTPEntry_raw(
@@ -154,21 +186,19 @@ class Otp
                 $data['totp'][$i]['totp_description_iv_b64'],
                 $data['totp'][$i]['totp_version']
             );
-            if(!$res) {
+            if (!$res) {
                 $failed_totp = true;
             }
         }
 
         unlink($_FILES['file']['tmp_name']);
 
-        if($failed_icons || $failed_totp) {
+        if ($failed_icons || $failed_totp) {
             die("Either recreating Icons or recreating TOTP entries failed, please check the Iconfolder and database");
         } else {
             Otp::relocate('index.php?hint='.urlencode('Restore finished with success'));
         }
-
     }
-
 
     /**
      * Wrapper for updating Icons
@@ -178,7 +208,17 @@ class Otp
      * @return string The result of the call
      */
     public static function storeUpdateIcon():string {
-        return self::updateIcon($_GET['id'], $_GET['icon']);
+        $id = 0;
+        $icon = '';
+        if (isset($_POST['id'])) {
+            $id = (int)$_POST['id'];
+        }
+        if (isset($_POST['icon'])) {
+            if (is_string($_POST['icon'])) {
+                $icon = $_POST['icon'];
+            }
+        }
+        return self::updateIcon($id, $icon);
     }
 
     /**
@@ -254,10 +294,18 @@ class Otp
      *
      */
     public static function deleteIcon() {
-        if(file_exists(Image::ICON_DIRECTORY . $_GET['id'])) {
-            unlink(Image::ICON_DIRECTORY . $_GET['id']);
+        $icon = '';
+        if (isset($_POST['id'])) {
+            if (is_string($_POST['id'])) {
+                $icon = $_POST['id'];
+            }
         }
-        Otp::relocate("index.php?action=showicons&hint=".urlencode("Icon deleted"));
+        if (Image::isValidIconName($icon)) {
+            if (self::iconExists(self::getIcons(), $icon)) {
+                unlink(Image::ICON_DIRECTORY . $icon);
+            }
+        }
+        Otp::relocate("index.php?action=showicons&hint=" . urlencode("Icon deleted"));
     }
 
     /**
@@ -286,20 +334,38 @@ class Otp
      * @return string html containning Icons and function calls
      */
     public static function getIconWindowHtml():string {
-        $divid=$_GET['divid'];
-        $iconsarray=self::getIcons();
-        $html="";
-        $count=0;
-        for($i=0;$i<sizeof($iconsarray);$i++) {
+        if (!isset($_GET['divid'])) {
+            return "";
+        }
+        if (!is_string($_GET['divid'])) {
+            return "";
+        }
+        if (!ctype_digit($_GET['divid'])) {
+            return "";
+        }
+        $divid = (int)$_GET['divid'];
+
+        $iconsarray = self::getIcons();
+        $html = "";
+        $count = 0;
+        for ($i = 0; $i < sizeof($iconsarray); $i++) {
+            // nur Namen im bekannten Format (Image::isValidIconName aus Problem 2)
+            if (!Image::isValidIconName($iconsarray[$i])) {
+                continue;
+            }
             $count++;
-            $html = $html . '<a href="javascript:selectIcon('."'".$divid."'".','."'".Image::ICON_DIRECTORY.$iconsarray[$i]."'".','."'".$iconsarray[$i]."'".')" style="padding:2px;"><img src="'.Image::ICON_DIRECTORY.$iconsarray[$i].'" alt="icon" /></a>';
-            if($count==4) {
+            $path = htmlspecialchars(Image::ICON_DIRECTORY . $iconsarray[$i], ENT_QUOTES, 'UTF-8');
+            $name = htmlspecialchars($iconsarray[$i], ENT_QUOTES, 'UTF-8');
+            $html = $html . '<a href="javascript:selectIcon(' . "'" . $divid . "','" . $path . "','" . $name . "'" . ')" style="padding:2px;">'
+                        . '<img src="' . $path . '" alt="icon" /></a>';
+            if ($count == 4) {
                 $html = $html . '<div style="height:2px;"></div>';
-                $count=0;
+                $count = 0;
             }
         }
         return $html;
     }
+
 
     /**
      * Shjow single Icon, with choice to delete it
@@ -400,22 +466,21 @@ class Otp
     public static function getQRById(int $id): string
     {
         $otpdata = Db::getOtpValues($id, true);
-        //print_r($otpdata);
+        if (count($otpdata) !== 1) {
+            return '';
+        }
 
-        //$secret = base64_decode($otpdata[0]['totp_secret_b64']);
-        $secret = str_replace(" ", "%20", $otpdata[0]['totp_secret_b32']);
-
-        $issuer = str_replace(" ", "%20", $otpdata[0]['totp_description']);
-        $label = "OTPWEB";
+        $secret = strtoupper($otpdata[0]['totp_secret_b32']);
+        $issuer = rawurlencode($otpdata[0]['totp_description']);
+        $label = "OTPWEB:" . $issuer;
         $uri = "otpauth://totp/{$label}?secret={$secret}&issuer={$issuer}&algorithm=SHA1&digits=6&period=30";
 
         $qr = new TCPDF2DBarcode($uri, 'QRCODE,H');
 
-        // QR als PNG-Daten (Modulgröße 6x6 Pixel, schwarz)
+        // QR als PNG-Daten, Modulgröße 8x8 Pixel, schwarz
         $pngData = $qr->getBarcodePngData(8, 8, [0, 0, 0]);
 
         return $pngData;
-
     }
 
 
@@ -430,14 +495,10 @@ class Otp
     public static function getQRContentById(int $id): string
     {
         $otpdata = Db::getOtpValues($id, true);
-        //print_r($otpdata);
-
-        //$secret = base64_decode($otpdata[0]['totp_secret_b64']);
-        $secret = str_replace(" ", "%20", $otpdata[0]['totp_secret_b32']);
-
-
-        return $secret;
-
+        if (count($otpdata) !== 1) {
+            return '';
+        }
+        return strtoupper($otpdata[0]['totp_secret_b32']);
     }
 
 

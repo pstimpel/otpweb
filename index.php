@@ -38,6 +38,15 @@ if(isset($_SESSION['otp_checkhash']) && strlen($_SESSION['otp_checkhash'])>0) {
 }
 
 $notifymessage = '';
+
+$stateChanging = array(
+    'restoreupload', 'logoff', 'storeentry', 'delete', 'deleteicon',
+    'picupload', 'storedescription', 'updateicon', 'login', 'dbsetup',
+);
+if (in_array($action, $stateChanging, true)) {
+    Session::requireCsrf();
+}
+
 if ($loggedIn === true) {
     if(isset($_GET['hint']) && strlen($_GET['hint'])) {
         $notifymessage=str_replace("'", "\'",$_GET['hint']);
@@ -63,7 +72,11 @@ if ($loggedIn === true) {
             Otp::newEntry();
             exit;
         case "delete":
-            Otp::delEntry($_GET['id']);
+            $id = 0;
+            if (isset($_POST['id'])) {
+                $id = (int)$_POST['id'];
+            }
+            Otp::delEntry($id);
             exit;
         case "gettokenbyid":
             echo Otp::getTokenById($_GET['id']);
@@ -73,6 +86,18 @@ if ($loggedIn === true) {
             header('Content-Type: image/png');
             header('Content-Length: ' . strlen($pngdata));
             echo $pngdata;
+            exit;
+        case "getqrcontentbyid":
+            $id = 0;
+            if (isset($_GET['id'])) {
+                $id = (int)$_GET['id'];
+            }
+            header('Content-Type: text/plain; charset=UTF-8');
+            echo Otp::getQRContentById($id);
+            exit;    
+        case "getqrcontentbyid":
+            $secret = Otp::getQRContentById($_GET['id']);
+            echo $secret;
             exit;
         case "getclock":
             echo Otp::getClock();
@@ -161,6 +186,8 @@ if (!empty($smarty)) {
     $smarty->assign('template', $template);
 
     $smarty->assign('notifymessage', $notifymessage);
+
+    $smarty->assign('csrf_token', Session::csrfToken());
 
     $smarty->display('index.tpl');
 

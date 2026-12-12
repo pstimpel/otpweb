@@ -1,4 +1,6 @@
-
+$.ajaxSetup({
+    headers: { 'X-CSRF-Token': $('meta[name="csrf-token"]').attr('content') }
+});
 
 function getOffset(el) {
     const rect = el.getBoundingClientRect();
@@ -12,11 +14,11 @@ function selectIcon(divid, iconpath, icon) {
     $.ajax({
         'async': true,
         'global': false,
-        'url': 'index.php?action=updateicon&id='+divid+"&icon="+icon,
+        'type': 'POST',
+        'url': 'index.php?action=updateicon',
+        'data': { id: divid, icon: icon },
         success: function(res) {
-            //console.log(res);
             if(!isNaN(res)) {
-
                 document.getElementById('iconwindow'+divid).style.visibility="hidden";
                 document.getElementById('icon'+divid).src = iconpath;
                 notifyUser('info', 'Icon changed', 5000, true, true, true);
@@ -172,46 +174,37 @@ function revealqr(divid, tokenid) {
     var $div = $('#' + divid);
     $div.html("loading ...");
 
-    var secret = '';
-
     $.ajax({
         async: true,
         global: false,
         url: 'index.php?action=getqrcontentbyid&id=' + tokenid,
-        success: function(res) {
-            secret = res;
-        }
-    });
-
-
-    $.ajax({
-        async: true,
-        global: false,
-        url: 'index.php?action=getqrbyid&id=' + tokenid,
-        xhrFields: {
-            responseType: 'blob'   // wichtig: damit Browser das als Bilddaten behandelt
-        },
-        success: function(res) {
-            // Blob → ObjectURL → <img>
-            var url = URL.createObjectURL(res);
-            var img = $('<img>', {
-                src: url,
-                style: 'width:100%;height:100%;object-fit:contain;'
+        success: function(secret) {
+            $.ajax({
+                async: true,
+                global: false,
+                url: 'index.php?action=getqrbyid&id=' + tokenid,
+                xhrFields: {
+                    responseType: 'blob'
+                },
+                success: function(res) {
+                    var url = URL.createObjectURL(res);
+                    var img = document.createElement('img');
+                    img.src = url;
+                    img.style.cssText = 'width:100%;height:100%;object-fit:contain;';
+                    $div.empty()
+                        .append(img)
+                        .append(
+                            $('<div>').text(secret).css({
+                                background: 'white',
+                                padding: '10px',
+                                color: 'black'
+                            })
+                        );
+                    $div.css('display', 'block');
+                }
             });
-            //$div.html(img);
-            $div.empty()
-            .append(img)
-            .append(
-                $('<div>').text(secret).css({
-                    background: 'white',
-                    padding: '10px',   // optional
-                    color: 'black'     // optional, falls Hintergrund dunkel ist
-                })
-            );
-            $div.css('display', 'block');   // sichtbar machen
         }
     });
-
 
     setTimeout("unrevealqr('"+divid+"','"+tokenid+"')",10000);
 }

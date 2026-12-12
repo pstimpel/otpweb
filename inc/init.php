@@ -1,11 +1,26 @@
 <?php
 date_default_timezone_set('UTC');
 
-ini_set("session.bug_compat_42", "off");
-ini_set("upload_max_filesize", "32M");
-
 header('Content-Type:text/html; charset=UTF-8');
-header('p3p: CP="NOI ADM DEV PSAi COM NAV OUR OTR STP IND DEM"');
+header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: DENY');
+header('Referrer-Policy: no-referrer');
+
+$cookieSecure = false;
+if (isset($_SERVER['HTTPS'])) {
+    if ($_SERVER['HTTPS'] !== '' && $_SERVER['HTTPS'] !== 'off') {
+        $cookieSecure = true;
+    }
+}
+
+ini_set('session.use_strict_mode', '1');
+ini_set('session.use_only_cookies', '1');
+session_set_cookie_params(array(
+    'lifetime' => 0,
+    'secure'   => $cookieSecure,
+    'httponly' => true,
+    'samesite' => 'Strict',
+));
 
 session_start();
 

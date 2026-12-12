@@ -1,7 +1,7 @@
 <?php
 
 class Version {
-    CONST OTPVERSION = "1.0.15";
+    CONST OTPVERSION = "1.0.16";
     CONST DBVERSION_EXPECTED = 2;
     CONST TOKENVERSION = 3;
 }

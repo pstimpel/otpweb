@@ -89,7 +89,11 @@
                     </div>
                     <div class="col-lg-1 col-md-1 col-sm-12 otptoken tokendiv" >
                         <span class="tokentext">
-                            <a href="index.php?action=delete&id={$totpValues[m].totp_id}"><i class="fas fa-trash menutopic"></i></a>
+                            <form method="post" action="index.php?action=delete" style="display:inline;">
+                                <input type="hidden" name="csrf_token" value="{$csrf_token}">
+                                <input type="hidden" name="id" value="{$totpValues[m].totp_id}">
+                                <button type="submit" style="background:none;border:0;padding:0;margin:0;color:inherit;font:inherit;cursor:pointer;"><i class="fas fa-trash menutopic"></i></button>
+                            </form>
                         </span>
                     </div>
 

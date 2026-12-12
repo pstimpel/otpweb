@@ -28,15 +28,23 @@ class Image
      *
      * @return bool True on success, otherwise false
      */
-    public static function createIconFromStream(string $iconname, string $iconstream_b64):bool {
-        $binarydata = base64_decode($iconstream_b64);
-
-        $file = fopen(Image::ICON_DIRECTORY.$iconname, 'wb');
-        if ($file === false) {
+    public static function createIconFromStream($iconname, $iconstream_b64) {
+        if (!is_string($iconname)) {
             return false;
         }
-        fwrite($file, $binarydata);
-        fclose($file);
+        if (!self::isValidIconName($iconname)) {
+            return false;
+        }
+        $data = base64_decode($iconstream_b64, true);
+        if ($data === false) {
+            return false;
+        }
+        if (@getimagesizefromstring($data) === false) {
+            return false;
+        }
+        if (file_put_contents(self::ICON_DIRECTORY . $iconname, $data, LOCK_EX) === false) {
+            return false;
+        }
         return true;
     }
 
@@ -115,59 +123,65 @@ class Image
      */
     public static function picUpload():string
     {
-        if(!self::checkUploadFolder()) {
-            return "Upload folder not existing";
-        }
-        if(!self::checkIconFolder()) {
+        if (!self::checkIconFolder()) {
             return "Icon folders not existing";
         }
+        if (!isset($_FILES['file']['tmp_name']) || !isset($_FILES['file']['error']) || !isset($_FILES['file']['size'])) {
+            return "No file uploaded";
+        }
+        if ($_FILES['file']['error'] !== UPLOAD_ERR_OK) {
+            return "Upload failed: " . $_FILES['file']['error'];
+        }
+        if ($_FILES['file']['size'] >= 20000000) {
+            return "File too large";
+        }
 
-        $globalhint = "";
-        if ((
-            ($_FILES["file"]["type"] == "image/gif") || ($_FILES["file"]["type"] == "image/jpeg") || ($_FILES["file"]["type"] == "image/png")
-            || ($_FILES["file"]["type"] == "image/x-png") || ($_FILES["file"]["type"] == "image/pjpeg")) && ($_FILES["file"]["size"] < 20000000)) {
-            if ($_FILES["file"]["error"] > 0) {
-                $globalhint = "Wrong filetype or filesize: " . $_FILES["file"]["error"];
-            } else {
-                //echo "Upload: " . $_FILES["file"]["name"] . "<br />";
-                //echo "Type: " . $_FILES["file"]["type"] . "<br />";
-                //echo "Size: " . ($_FILES["file"]["size"] / 1024) . " Kb<br />";
-                //echo "Temp file: " . $_FILES["file"]["tmp_name"] . "<br />";
-
-                if (file_exists(Image::UPLOAD_DIRECTORY  . $_FILES["file"]["name"])) {
-                    $globalhint = $_FILES["file"]["name"] . " already exists in ".Image::UPLOAD_DIRECTORY;
-                } else {
-                    //create a unique filename
-                    //get end after last dot
-                    $file = explode(".", $_FILES["file"]["name"]);
-                    $fileendung = $file[sizeof($file) - 1];
-                    //print_r($file);
-                    //myfile.jpg should turn into myfile_890af9.jpg
-                    $myfilename = strtolower( $file[0] . "_" . substr(md5(date("Y-m-d H:i:s") . rand(1, 1000)),0,6) . '.' . $fileendung );
-                    move_uploaded_file($_FILES["file"]["tmp_name"], Image::ICON_DIRECTORY."raw/" . $myfilename);
-
-                    $image = new SimpleImage();
-                    $image->load(Image::ICON_DIRECTORY."raw/" . $myfilename);
-
-                    if ($image->getHeight() < Image::ICON_DIMENSION || $image->getWidth() < Image::ICON_DIMENSION || $image->getHeight() != $image->getWidth()) {
-                        $globalhint = "File Dimensions don't fit, please resize your image to a minimum of ".Image::ICON_DIMENSION." x ".Image::ICON_DIMENSION." px., and make it square";
-
-                        unlink(Image::ICON_DIRECTORY."raw/" . $myfilename);
-                    } else {
-                        if($image->getHeight() > Image::ICON_DIMENSION) {
-                            $image->resizeToHeight(Image::ICON_DIMENSION);
-                            $image->resizeToWidth(Image::ICON_DIMENSION);
-                        }
-                        $image->save(Image::ICON_DIRECTORY . $myfilename);
-                        unlink(Image::ICON_DIRECTORY."raw/" . $myfilename);
-                        return "OK";
-                    }
-                }
-            }
-        } else {
+        //type and size from file content, not from browser
+        $info = @getimagesize($_FILES['file']['tmp_name']);
+        if ($info === false) {
             return "Invalid file";
         }
-        return $globalhint;
+        $ending = '';
+        if ($info[2] === IMAGETYPE_PNG) {
+            $ending = 'png';
+        }
+        if ($info[2] === IMAGETYPE_JPEG) {
+            $ending = 'jpg';
+        }
+        if ($info[2] === IMAGETYPE_GIF) {
+            $ending = 'gif';
+        }
+        if ($ending === '') {
+            return "Invalid file";
+        }
+        if ($info[0] < Image::ICON_DIMENSION || $info[1] < Image::ICON_DIMENSION || $info[0] != $info[1]) {
+            return "File Dimensions don't fit, please resize your image to a minimum of ".Image::ICON_DIMENSION." x ".Image::ICON_DIMENSION." px., and make it square";
+        }
+
+        //filename created by server only
+        $myfilename = bin2hex(random_bytes(8)) . '.' . $ending;
+
+        //load directly from temp, never store the raw upload in webroot
+        $image = new SimpleImage();
+        $image->load($_FILES['file']['tmp_name']);
+        if ($info[1] > Image::ICON_DIMENSION) {
+            $image->resizeToHeight(Image::ICON_DIMENSION);
+            $image->resizeToWidth(Image::ICON_DIMENSION);
+        }
+        //GD re-encodes the image
+        $image->save(Image::ICON_DIRECTORY . $myfilename);
+        return "OK";
+    }
+
+    /**
+     * Checks if a given icon name is valid
+     *
+     * @param string $name The icon name to check
+     *
+     * @return bool True on success, otherwise false
+     */
+    public static function isValidIconName(string $name): bool {
+        return (bool)preg_match('/^[a-z0-9][a-z0-9_-]{0,63}\.(png|jpe?g|gif)$/', $name);
     }
 
 }

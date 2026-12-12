@@ -1,6 +1,7 @@
 <div class="row flex-row" >
     <div class="col-lg-12 col-sm-12" >
         <form action="index.php?action=picupload" method="post" enctype="multipart/form-data">
+            <input type="hidden" name="csrf_token" value="{$csrf_token}">
             <label for="fileAvatar">Filename (min 64x64px, square):</label>
             <input type="file" name="file" id="fileAvatar"/>
             <br/>

@@ -9,7 +9,17 @@
         &nbsp;
     </div>
     <div class="col-lg-12 col-sm-12" >
-        <a href="index.php?action=showicons"><i class="far  fa-caret-left menutopic"></i></a>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
-        <a href="index.php?action=deleteicon&id={$icon}"><i class="far  fa-trash menutopic"></i></a>
+    
+        <a href="index.php?action=showicons"><i class="fas  fa-caret-left menutopic"></i></a>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+            
+        <form method="post" action="index.php?action=deleteicon" style="display:inline;margin:0;">
+                
+        <input type="hidden" name="csrf_token" value="{$csrf_token}">
+                
+        <input type="hidden" name="id" value="{$icon}">
+                
+        <button type="submit" style="background:none;border:0;padding:0;margin:0;color:inherit;font:inherit;cursor:pointer;"><i class="fas  fa-trash menutopic"></i></button>
+            
+        </form>
     </div>
 </div>

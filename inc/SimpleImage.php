@@ -3,7 +3,7 @@
 class SimpleImage {
 
     var $image;
-    var $image_type;
+    var int $image_type;
 
     function load($filename) {
         $image_info = getimagesize($filename);
@@ -18,7 +18,7 @@ class SimpleImage {
             imagesavealpha($this->image, true);
         }
     }
-    function save($filename, $image_type=IMAGETYPE_JPEG, $compression=90, $permissions=null) {
+    function save($filename, $compression=90, $permissions=null) {
         if( $this->image_type == IMAGETYPE_JPEG ) {
             imagejpeg($this->image,$filename,$compression);
         } elseif( $this->image_type == IMAGETYPE_GIF ) {
@@ -30,7 +30,7 @@ class SimpleImage {
             chmod($filename,$permissions);
         }
     }
-    function output($image_type=IMAGETYPE_JPEG) {
+    function output() {
         if( $this->image_type == IMAGETYPE_JPEG ) {
             imagejpeg($this->image);
         } elseif( $this->image_type == IMAGETYPE_GIF ) {

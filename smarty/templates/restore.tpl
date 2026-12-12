@@ -1,5 +1,6 @@
 <div class="row flex-row" >
     <form action="index.php?action=restoreupload" method="post" enctype="multipart/form-data">
+        <input type="hidden" name="csrf_token" value="{$csrf_token}">
         <div class="col-lg-12 col-sm-12 " >
             <h4 id="willbeoverwritten" style="visibility: hidden;">Attention: existing data will be overwritten!</h4>
         </div>

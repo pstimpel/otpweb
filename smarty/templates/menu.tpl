@@ -28,7 +28,7 @@
                 </li>
 
                 <li class="nav-item">
-                    <a class="nav-link" href="?action=showicons" ><i class="fas  fa-file-image-o menutopic"></i></a>
+                    <a class="nav-link" href="?action=showicons" ><i class="fas  fa-file-image menutopic"></i></a>
                 </li>
 
                 <li class="nav-item">
@@ -44,7 +44,10 @@
                 </li>
 
                 <li class="nav-item">
-                    <a class="nav-link" href="index.php?action=logoff"><i class="fas  fa-lock menutopic"></i></a>
+                    <form method="post" action="index.php?action=logoff" style="display:inline;">
+                        <input type="hidden" name="csrf_token" value="{$csrf_token}">
+                        <button type="submit" class="nav-link btn btn-link"><i class="fas  fa-lock menutopic"></i></button>
+                    </form>
                 </li>
 
             {/if}
