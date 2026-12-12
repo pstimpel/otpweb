@@ -52,7 +52,9 @@ class Db
     public static function getOtpValues(int $id, bool $decrypt_secret = false): array
     {
         global $db;
-        $icons=Otp::getIcons();
+        $icons = Otp::getIcons();
+        $key = base64_decode($_SESSION['otp_pwd_hash']);
+
         $sql = "select * from totp where totp_id <> ?";
         if ($id > 0) {
             $sql = "select * from totp where totp_id = ?";
@@ -61,101 +63,105 @@ class Db
         $stmt = $db->prepare($sql);
         $stmt->bindValue(1, $id);
 
-        if (!$stmt->execute()) print_r($stmt->errorInfo());
-        $totpValues = array();
+        if (!$stmt->execute()) {
+            print_r($stmt->errorInfo());
+        }
+
+        // Schritt 1: alle Zeilen entschlüsseln, noch nichts schreiben
+        $decryptedRows = array();
         while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
 
-            $tokenSecret_b32 = Crypt::decrypt($row['totp_secret_encrypted'], base64_decode($_SESSION['otp_pwd_hash']), base64_decode($row['totp_iv']));
-            //$tokenSecret = Base32::encode($tokenSecret_b32);
+            $tokenSecret_b32 = Crypt::decrypt($row['totp_secret_encrypted'], $key, base64_decode($row['totp_iv']));
+            $description = Crypt::decrypt($row['totp_description'], $key, base64_decode($row['totp_description_iv']));
+            $iconfile = Crypt::decrypt($row['totp_icon'], $key, base64_decode($row['totp_icon_iv']));
 
-            $description = Crypt::decrypt($row['totp_description'], base64_decode($_SESSION['otp_pwd_hash']), base64_decode($row['totp_description_iv']));
-
-            $icon = Crypt::decrypt($row['totp_icon'], base64_decode($_SESSION['otp_pwd_hash']), base64_decode($row['totp_icon_iv']));
-
-            $iconfile = $icon;
-
-            if($icon == '' || !Otp::iconExists($icons, $icon)) {
-                $icon = 'images/key.jpg';
-            } else {
-                $icon = Image::ICON_DIRECTORY . $icon;
+            if (is_null($tokenSecret_b32)) {
+                Session::logoff();
+            }
+            if (is_null($description)) {
+                Session::logoff();
+            }
+            if (is_null($iconfile)) {
+                Session::logoff();
             }
 
-            $secret_decrypted_clear='';
-            if($decrypt_secret) {
+            array_push($decryptedRows, array(
+                'row' => $row,
+                'secret' => $tokenSecret_b32,
+                'description' => $description,
+                'iconfile' => $iconfile
+            ));
+        }
+
+        // Schritt 2: erst jetzt migrieren und ausgeben
+        $totpValues = array();
+        foreach ($decryptedRows as $entry) {
+
+            $row = $entry['row'];
+            $tokenSecret_b32 = $entry['secret'];
+            $description = $entry['description'];
+            $iconfile = $entry['iconfile'];
+
+            $icon = 'images/key.jpg';
+            if ($iconfile != '') {
+                if (Otp::iconExists($icons, $iconfile)) {
+                    $icon = Image::ICON_DIRECTORY . $iconfile;
+                }
+            }
+
+            $secret_decrypted_clear = '';
+            if ($decrypt_secret) {
                 $secret_decrypted_clear = Base32::encode($tokenSecret_b32);
             }
 
-            //if decrypt failed, we need no array
-            if(!is_null($description)) {
+            $totp_description_b64 = $row['totp_description'];
+            $totp_icon_b64 = $row['totp_icon'];
+            $totp_description_iv_b64 = $row['totp_description_iv'];
+            $totp_icon_iv_b64 = $row['totp_icon_iv'];
+            $version = $row['totp_version'];
 
-                $totp_description_b64 = $row['totp_description'];
-                $totp_icon_b64 = $row['totp_icon'];
+            if ($row['totp_version'] < Version::TOKENVERSION) {
 
-                $totp_description_iv_b64 = $row['totp_description_iv']; 
-                $totp_icon_iv_b64 = $row['totp_icon_iv'];
+                //keep the same IV for the secret
+                $new_icon_iv = Crypt::createIV();
+                $new_icon_iv_b64 = base64_encode($new_icon_iv);
 
-                $version = $row['totp_version'];
+                $new_description_iv = Crypt::createIV();
+                $new_description_iv_b64 = base64_encode($new_description_iv);
 
-                # we have a chance to migrate to the last token version here, if $row['totp_version'] is less than VERSION::TOKENVERSION 
-                # and we should do this to keep the database secure
-                # however, we should notify the user as well, so he could make a new backup.
-                if($row['totp_version'] < Version::TOKENVERSION) {
-                    
-                    //keep the same IV fpr the secret 
-                    $new_icon_iv = Crypt::createIV();
-                    $new_icon_iv_b64 = base64_encode($new_icon_iv);
+                $new_version = Version::TOKENVERSION;
 
-                    $new_description_iv = Crypt::createIV();
-                    $new_description_iv_b64 = base64_encode($new_description_iv);
-                    
-                    $new_version = Version::TOKENVERSION;
-                    
-                    $password = base64_decode($_SESSION['otp_pwd_hash']);
+                $new_description_enc_b64 = Crypt::encrypt_base64(substr($description, 0, Otp::DESCRIPTION_LENGTH), $key, $new_description_iv);
+                $new_icon_enc_b64 = Crypt::encrypt_base64($iconfile, $key, $new_icon_iv);
 
-                    $new_description_enc_b64 = Crypt::encrypt_base64(substr($description, 0, Otp::DESCRIPTION_LENGTH), $password, $new_description_iv);
-                    $new_icon_enc_b64 = Crypt::encrypt_base64($iconfile, $password, $new_icon_iv);
-
-                    if(!Db::dbUpdateTOTPEntry($row['totp_id'], $new_description_enc_b64, $new_icon_enc_b64, $new_description_iv_b64, $new_icon_iv_b64, $new_version)) {
-                        // Handle update failure
-                    }
-
-                    //now prepare the display values. 
+                if (Db::dbUpdateTOTPEntry($row['totp_id'], $new_description_enc_b64, $new_icon_enc_b64, $new_description_iv_b64, $new_icon_iv_b64, $new_version)) {
                     $totp_description_b64 = $new_description_enc_b64;
-                    $totp_icon_b64 = $new_icon_enc_b64; 
+                    $totp_icon_b64 = $new_icon_enc_b64;
                     $totp_icon_iv_b64 = $new_icon_iv_b64;
                     $totp_description_iv_b64 = $new_description_iv_b64;
                     $version = $new_version;
-
-                    
-
                 }
-
-                array_push($totpValues, array(
-                    'totp_id' => $row['totp_id'],
-                    'totp_description' => $description,
-                    'totp_icon' => $icon,
-                    'totp_iv_b64' => $row['totp_iv'],
-                    'totp_ts_hr' => date("Y-m-d H:i", strtotime($row['totp_ts'])),
-                    'token' => (new Totp())->GenerateToken($tokenSecret_b32),
-                    'totp_description_b64' => $totp_description_b64,
-                    'totp_icon_b64' => $totp_icon_b64,
-                    'totp_ts' => $row['totp_ts'],
-                    'totp_secret_b64' => $row['totp_secret_encrypted'],
-                    'totp_secret_b32'=>$secret_decrypted_clear,
-                    'totp_icon_iv_b64' =>$totp_icon_iv_b64,
-                    'totp_description_iv_b64' => $totp_description_iv_b64,
-                    'totp_version' => $version
-                ));
-                
-            } else {
-                //decrypt failed, loggoff, destroy session.
-                Session::logoff();
-                
             }
+
+            array_push($totpValues, array(
+                'totp_id' => $row['totp_id'],
+                'totp_description' => $description,
+                'totp_icon' => $icon,
+                'totp_iv_b64' => $row['totp_iv'],
+                'totp_ts_hr' => date("Y-m-d H:i", strtotime($row['totp_ts'])),
+                'token' => (new Totp())->GenerateToken($tokenSecret_b32),
+                'totp_description_b64' => $totp_description_b64,
+                'totp_icon_b64' => $totp_icon_b64,
+                'totp_ts' => $row['totp_ts'],
+                'totp_secret_b64' => $row['totp_secret_encrypted'],
+                'totp_secret_b32' => $secret_decrypted_clear,
+                'totp_icon_iv_b64' => $totp_icon_iv_b64,
+                'totp_description_iv_b64' => $totp_description_iv_b64,
+                'totp_version' => $version
+            ));
         }
 
         return Otp::otpArraySort($totpValues, 'totp_description', 'SORT_ASC');
-
     }
 
     /**
@@ -368,32 +374,25 @@ class Db
      */
     public static function writeDBSetup(string $dbserver, string $port, string $dbname, string $user, string $pass): bool
     {
-        try {
-            $string = '<?php
-    
-            $dbserver=' . "'" . $dbserver . "'" . ';
-            $port=' . "'" . $port . "'" . ';
-            $dbname=' . "'" . $dbname . "'" . ';
-            $user=' . "'" . $user . "'" . ';
-            $pass=' . "'" . $pass . "'" . ';
-            
-            $db = new PDO("pgsql:host=" . $dbserver . ";port=" . $port . ";dbname=" . $dbname, $user, $pass);
+        $string = '<?php' . "\n"
+            . "\n"
+            . '$dbserver = ' . var_export($dbserver, true) . ';' . "\n"
+            . '$port = ' . var_export($port, true) . ';' . "\n"
+            . '$dbname = ' . var_export($dbname, true) . ';' . "\n"
+            . '$user = ' . var_export($user, true) . ';' . "\n"
+            . '$pass = ' . var_export($pass, true) . ';' . "\n"
+            . "\n"
+            . '$db = new PDO("pgsql:host=" . $dbserver . ";port=" . $port . ";dbname=" . $dbname, $user, $pass);' . "\n";
 
-            //$db->exec("set names ' . "'" . 'utf8' . "'" . '");
-            
-            ';
-            $file = __DIR__ . '/../database.php';
+        $file = __DIR__ . '/../database.php';
 
-            file_put_contents($file, $string);
-
-            return true;
-        } catch (Exception $ex) {
-            echo $ex->getMessage();
+        $written = file_put_contents($file, $string, LOCK_EX);
+        if ($written === false) {
             return false;
         }
-
+        chmod($file, 0640);
+        return true;
     }
-
     /**
      * Query database structure version
      *
