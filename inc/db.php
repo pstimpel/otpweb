@@ -68,9 +68,11 @@ class Db
             $tokenSecret_b32 = Crypt::decrypt($row['totp_secret_encrypted'], base64_decode($_SESSION['otp_pwd_hash']), base64_decode($row['totp_iv']));
             //$tokenSecret = Base32::encode($tokenSecret_b32);
 
-            $description = Crypt::decrypt($row['totp_description'], base64_decode($_SESSION['otp_pwd_hash']), base64_decode($row['totp_iv']));
+            $description = Crypt::decrypt($row['totp_description'], base64_decode($_SESSION['otp_pwd_hash']), base64_decode($row['totp_description_iv']));
 
-            $icon = Crypt::decrypt($row['totp_icon'], base64_decode($_SESSION['otp_pwd_hash']), base64_decode($row['totp_iv']));
+            $icon = Crypt::decrypt($row['totp_icon'], base64_decode($_SESSION['otp_pwd_hash']), base64_decode($row['totp_icon_iv']));
+
+            $iconfile = $icon;
 
             if($icon == '' || !Otp::iconExists($icons, $icon)) {
                 $icon = 'images/key.jpg';
@@ -85,6 +87,49 @@ class Db
 
             //if decrypt failed, we need no array
             if(!is_null($description)) {
+
+                $totp_description_b64 = $row['totp_description'];
+                $totp_icon_b64 = $row['totp_icon'];
+
+                $totp_description_iv_b64 = $row['totp_description_iv']; 
+                $totp_icon_iv_b64 = $row['totp_icon_iv'];
+
+                $version = $row['totp_version'];
+
+                # we have a chance to migrate to the last token version here, if $row['totp_version'] is less than VERSION::TOKENVERSION 
+                # and we should do this to keep the database secure
+                # however, we should notify the user as well, so he could make a new backup.
+                if($row['totp_version'] < Version::TOKENVERSION) {
+                    
+                    //keep the same IV fpr the secret 
+                    $new_icon_iv = Crypt::createIV();
+                    $new_icon_iv_b64 = base64_encode($new_icon_iv);
+
+                    $new_description_iv = Crypt::createIV();
+                    $new_description_iv_b64 = base64_encode($new_description_iv);
+                    
+                    $new_version = Version::TOKENVERSION;
+                    
+                    $password = base64_decode($_SESSION['otp_pwd_hash']);
+
+                    $new_description_enc_b64 = Crypt::encrypt_base64(substr($description, 0, Otp::DESCRIPTION_LENGTH), $password, $new_description_iv);
+                    $new_icon_enc_b64 = Crypt::encrypt_base64($iconfile, $password, $new_icon_iv);
+
+                    if(!Db::dbUpdateTOTPEntry($row['totp_id'], $new_description_enc_b64, $new_icon_enc_b64, $new_description_iv_b64, $new_icon_iv_b64, $new_version)) {
+                        // Handle update failure
+                    }
+
+                    //now prepare the display values. 
+                    $totp_description_b64 = $new_description_enc_b64;
+                    $totp_icon_b64 = $new_icon_enc_b64; 
+                    $totp_icon_iv_b64 = $new_icon_iv_b64;
+                    $totp_description_iv_b64 = $new_description_iv_b64;
+                    $version = $new_version;
+
+                    
+
+                }
+
                 array_push($totpValues, array(
                     'totp_id' => $row['totp_id'],
                     'totp_description' => $description,
@@ -92,12 +137,16 @@ class Db
                     'totp_iv_b64' => $row['totp_iv'],
                     'totp_ts_hr' => date("Y-m-d H:i", strtotime($row['totp_ts'])),
                     'token' => (new Totp())->GenerateToken($tokenSecret_b32),
-                    'totp_description_b64' => $row['totp_description'],
-                    'totp_icon_b64' => $row['totp_icon'],
+                    'totp_description_b64' => $totp_description_b64,
+                    'totp_icon_b64' => $totp_icon_b64,
                     'totp_ts' => $row['totp_ts'],
                     'totp_secret_b64' => $row['totp_secret_encrypted'],
-                    'totp_secret_b32'=>$secret_decrypted_clear
+                    'totp_secret_b32'=>$secret_decrypted_clear,
+                    'totp_icon_iv_b64' =>$totp_icon_iv_b64,
+                    'totp_description_iv_b64' => $totp_description_iv_b64,
+                    'totp_version' => $version
                 ));
+                
             }
         }
 
@@ -407,9 +456,23 @@ class Db
                 break;
             case 2:
                 try {
+                    $db->exec('alter table totp add column totp_icon_iv text NULL;');
 
+                    $db->exec('alter table totp add column totp_description_iv text NULL;');
 
-                    $db->exec('update dbversion set dbversion_number=' . $dbversion);
+                    $db->exec('update totp set totp_icon_iv=totp_iv;');
+
+                    $db->exec('update totp set totp_description_iv=totp_iv;');
+
+                    $db->exec('alter table totp alter column totp_icon_iv set not null;');
+
+                    $db->exec('alter table totp alter column totp_description_iv set not null;');
+
+                    $db->exec('alter table totp add column totp_version integer NOT NULL DEFAULT 1;');
+
+                    $db->exec('update totp set totp_version=2;');
+
+                    $db->exec('update dbversion set dbversion_number=2');
                     return true;
                 } catch (Exception $ex) {
                     echo $ex->getMessage();
@@ -439,20 +502,55 @@ class Db
      * @param string $description Description
      * @param string $icon Filename of icon
      * @param string $secret The secret provided by the TOTP consumer
-     * @param string $iv The IV used to encrypt this entry
+     * @param string $iv The IV used to encrypt this secret
+     * @param string $icon_iv The IV used to encrypt the icon
+     * @param string $description_iv The IV used to encrypt the description
+     * @param int $version The version of the token
      *
      * @return bool true if success
      */
-    public static function dbStoreTOTPEntry(string $description, string $icon, string $secret, string $iv): bool
+    public static function dbStoreTOTPEntry(string $description, string $icon, string $secret, string $iv, string $icon_iv, string $description_iv, int $version): bool
     {
         global $db;
-        $sql = "insert into totp (totp_description, totp_icon, totp_ts, totp_secret_encrypted, totp_iv) 
-            values(?,?,now(),?,?)";
+        $sql = "insert into totp (totp_description, totp_icon, totp_ts, totp_secret_encrypted, totp_iv, totp_icon_iv, totp_description_iv, totp_version) 
+            values(?,?,now(),?,?,?,?,?)";
         $stmt = $db->prepare($sql);
         $stmt->bindValue(1, $description);
         $stmt->bindValue(2, $icon);
         $stmt->bindValue(3, $secret);
         $stmt->bindValue(4, $iv);
+        $stmt->bindValue(5, $icon_iv);
+        $stmt->bindValue(6, $description_iv);
+        $stmt->bindValue(7, $version);
+        if (!$stmt->execute()) {
+            print_r($stmt->errorInfo());
+            return false;
+        }
+        return true;
+    }
+
+        /**
+     * Update TOTP entry
+     *
+     * @param string $description Description
+     * @param string $icon Filename of icon
+     * @param string $icon_iv The IV used to encrypt the icon
+     * @param string $description_iv The IV used to encrypt the description
+     * @param int $version The version of the token
+     *
+     * @return bool true if success
+     */
+    public static function dbUpdateTOTPEntry(int $totp_id, string $description, string $icon, string $description_iv, string $icon_iv, int $version): bool
+    {
+        global $db;
+        $sql = "update totp set totp_description=?, totp_icon=?, totp_icon_iv=?, totp_description_iv=?, totp_version=? where totp_id=?";
+        $stmt = $db->prepare($sql);
+        $stmt->bindValue(1, $description);
+        $stmt->bindValue(2, $icon);
+        $stmt->bindValue(3, $icon_iv);
+        $stmt->bindValue(4, $description_iv);
+        $stmt->bindValue(5, $version);
+        $stmt->bindValue(6, $totp_id);
         if (!$stmt->execute()) {
             print_r($stmt->errorInfo());
             return false;
@@ -466,23 +564,31 @@ class Db
      * @param string $description_b64 Description
      * @param string $icon_b64 Filename of icon
      * @param string $secret_b64 The secret provided by the TOTP consumer
-     * @param string $iv_b64 The IV used to encrypt this entry
+     * @param string $iv_b64 The IV used to encrypt this secret
      * @param string $ts The timestamp
+     * @param string $icon_iv_b64 The IV used to encrypt the icon
+     * @param string $description_iv_b64 The IV used to encrypt the description
+     * @param int $version The version of the token
      *
      * @return bool true if success
      */
     public static function dbStoreTOTPEntry_raw(
-        string $description_b64, string $icon_b64, string $ts, string $secret_b64, string $iv_b64): bool
+        string $description_b64, string $icon_b64, string $ts, string $secret_b64, string $iv_b64, 
+        string $icon_iv_b64, string $description_iv_b64, int $version
+    ): bool
     {
         global $db;
-        $sql = "insert into totp (totp_description, totp_icon, totp_ts, totp_secret_encrypted, totp_iv) 
-            values(?,?,?,?,?)";
+        $sql = "insert into totp (totp_description, totp_icon, totp_ts, totp_secret_encrypted, totp_iv, totp_icon_iv, totp_description_iv, totp_version) 
+            values(?,?,?,?,?,?,?,?)";
         $stmt = $db->prepare($sql);
         $stmt->bindValue(1, $description_b64);
         $stmt->bindValue(2, $icon_b64);
         $stmt->bindValue(3, $ts);
         $stmt->bindValue(4, $secret_b64);
         $stmt->bindValue(5, $iv_b64);
+        $stmt->bindValue(6, $icon_iv_b64);
+        $stmt->bindValue(7, $description_iv_b64);
+        $stmt->bindValue(8, $version);
         if (!$stmt->execute()) {
             print_r($stmt->errorInfo());
             exit;

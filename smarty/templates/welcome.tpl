@@ -42,7 +42,7 @@
                     </div>
                     <div class="col-lg-4 col-md-4 col-sm-12 tokendiv"  >
                         <form name="store{$totpValues[m].totp_id}">
-                            <input type="hidden" name="totp_iv_b64_{$totpValues[m].totp_id}" id="totp_iv_b64_{$totpValues[m].totp_id}" value="{$totpValues[m].totp_iv_b64}">
+                            <input type="hidden" name="totp_description_iv_b64_{$totpValues[m].totp_id}" id="totp_description_iv_b64_{$totpValues[m].totp_id}" value="{$totpValues[m].totp_description_iv_b64}">
                             <input type="hidden" name="totp_id_{$totpValues[m].totp_id}" id="totp_id_{$totpValues[m].totp_id}" value="{$totpValues[m].totp_id}">
 
                             <div id="tokendescriptionshow{$totpValues[m].totp_id}" class="tokenshow">

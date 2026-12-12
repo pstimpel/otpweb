@@ -31,7 +31,9 @@ function toggleIconWindow(divid, sourcelemenet) {
 
     const rect = getOffset(sourcelemenet);
 
-    $("#iconwindow"+divid).css({'top' : rect.top + 'px', 'left' : 150 + 'px'});
+    //$("#iconwindow"+divid).css({'top' : rect.top + 'px', 'left' : 150 + 'px'});
+
+    $("#iconwindow"+divid).css({'top' : 150 + 'px', 'left' : 150 + 'px'});
 
 
     if(document.getElementById("iconwindow"+divid).style.visibility=="hidden") {
@@ -80,7 +82,7 @@ function savedescription(divid) {
         url: 'index.php?action=storedescription',
         data:{
             totp_id: document.getElementById('totp_id_' + divid).value,
-            totp_iv_b64: document.getElementById('totp_iv_b64_' + divid).value,
+            totp_description_iv_b64: document.getElementById('totp_description_iv_b64_' + divid).value,
             totp_description: document.getElementById('totp_description_' + divid).value
         },
         success: function(res){
@@ -170,6 +172,18 @@ function revealqr(divid, tokenid) {
     var $div = $('#' + divid);
     $div.html("loading ...");
 
+    var secret = '';
+
+    $.ajax({
+        async: true,
+        global: false,
+        url: 'index.php?action=getqrcontentbyid&id=' + tokenid,
+        success: function(res) {
+            secret = res;
+        }
+    });
+
+
     $.ajax({
         async: true,
         global: false,
@@ -184,7 +198,16 @@ function revealqr(divid, tokenid) {
                 src: url,
                 style: 'width:100%;height:100%;object-fit:contain;'
             });
-            $div.html(img);
+            //$div.html(img);
+            $div.empty()
+            .append(img)
+            .append(
+                $('<div>').text(secret).css({
+                    background: 'white',
+                    padding: '10px',   // optional
+                    color: 'black'     // optional, falls Hintergrund dunkel ist
+                })
+            );
             $div.css('display', 'block');   // sichtbar machen
         }
     });

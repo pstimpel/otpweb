@@ -74,7 +74,10 @@ class Otp
                 'totp_description_b64' => $totparray_raw[$i]['totp_description_b64'],
                 'totp_icon_b64' => $totparray_raw[$i]['totp_icon_b64'],
                 'totp_ts' => $totparray_raw[$i]['totp_ts'],
-                'totp_secret_b64' => $totparray_raw[$i]['totp_secret_b64']
+                'totp_secret_b64' => $totparray_raw[$i]['totp_secret_b64'],
+                'totp_icon_iv_b64' => $totparray_raw[$i]['totp_icon_iv_b64'],
+                'totp_description_iv_b64' => $totparray_raw[$i]['totp_description_iv_b64'],
+                'totp_version' => $totparray_raw[$i]['totp_version']
             ));
         }
 
@@ -132,12 +135,24 @@ class Otp
         //recreate database entries
         $failed_totp = false;
         for($i=0;$i<sizeof($data['totp']); $i++) {
+            if(!isset($data['totp'][$i]['totp_description_iv_b64'])) {
+                $data['totp'][$i]['totp_description_iv_b64'] = $data['totp'][$i]['totp_iv_b64'];
+            }
+            if(!isset($data['totp'][$i]['totp_icon_iv_b64'])) {
+                $data['totp'][$i]['totp_icon_iv_b64'] = $data['totp'][$i]['totp_iv_b64'];
+            }
+            if(!isset($data['totp'][$i]['totp_version'])) {
+                $data['totp'][$i]['totp_version'] = 2; //fix, since we introduced this with V2
+            }
             $res = Db::dbStoreTOTPEntry_raw(
                 $data['totp'][$i]['totp_description_b64'],
                 $data['totp'][$i]['totp_icon_b64'],
                 $data['totp'][$i]['totp_ts'],
                 $data['totp'][$i]['totp_secret_b64'],
-                $data['totp'][$i]['totp_iv_b64']
+                $data['totp'][$i]['totp_iv_b64'],
+                $data['totp'][$i]['totp_icon_iv_b64'],
+                $data['totp'][$i]['totp_description_iv_b64'],
+                $data['totp'][$i]['totp_version']
             );
             if(!$res) {
                 $failed_totp = true;
@@ -182,12 +197,13 @@ class Otp
         }
 
         $result = Db::getOtpValues($id);
-        $iv_b64 = $result[0]['totp_iv_b64'];
+        $iv_icon_b64 = $result[0]['totp_icon_iv_b64'];
+        # do not change IV on the fly, since the HTML would have to update as well to accomodate the new IV
         $totp_id = $result[0]['totp_id'];
         $returnvalue = "failed to save data";
         if ($id == $totp_id && strlen($icon) > 0) {
 
-            $icon_crypted_b64 = Crypt::encrypt_base64($icon, base64_decode($_SESSION['otp_pwd_hash']), base64_decode($iv_b64));
+            $icon_crypted_b64 = Crypt::encrypt_base64($icon, base64_decode($_SESSION['otp_pwd_hash']), base64_decode($iv_icon_b64));
 
             if (Db::updateIcon($icon_crypted_b64, $totp_id)) {
                 $returnvalue = "200";
@@ -256,6 +272,8 @@ class Otp
         for($i=0;$i<sizeof($iconarray);$i++) {
             if($iconarray[$i]==$icon) {
                 return true;
+            } else {
+                //echo $iconarray[$i]." != ".$icon."<br>";
             }
         }
         return false;
@@ -324,12 +342,13 @@ class Otp
     public static function storedescription(): string
     {
         $result = Db::getOtpValues($_POST['totp_id']);
-        $iv_b64 = $result[0]['totp_iv_b64'];
+        $iv_description_b64 = $result[0]['totp_description_iv_b64'];
+        # do not change IV on the fly, since the HTML would have to update as well to accomodate the new IV
         $totp_id = $result[0]['totp_id'];
         $returnvalue = "failed to save data";
-        if ($_POST['totp_id'] == $totp_id && $_POST['totp_iv_b64'] == $iv_b64 && strlen($_POST['totp_description']) > 0) {
+        if ($_POST['totp_id'] == $totp_id && $_POST['totp_description_iv_b64'] == $iv_description_b64 && strlen($_POST['totp_description']) > 0) {
 
-            $description_crypted_b64 = Crypt::encrypt_base64(substr($_POST['totp_description'],0,self::DESCRIPTION_LENGTH), base64_decode($_SESSION['otp_pwd_hash']), base64_decode($iv_b64));
+            $description_crypted_b64 = Crypt::encrypt_base64(substr($_POST['totp_description'],0,self::DESCRIPTION_LENGTH), base64_decode($_SESSION['otp_pwd_hash']), base64_decode($iv_description_b64));
 
             if (Db::updateDescription($description_crypted_b64, $totp_id)) {
                 $returnvalue = "200";
@@ -400,6 +419,27 @@ class Otp
     }
 
 
+    /**
+     * Delivers qr for a certain entry specified by $id
+     *
+     * @param int $id id of the entry
+     *
+     * @return image data stream
+     *
+     */
+    public static function getQRContentById(int $id): string
+    {
+        $otpdata = Db::getOtpValues($id, true);
+        //print_r($otpdata);
+
+        //$secret = base64_decode($otpdata[0]['totp_secret_b64']);
+        $secret = str_replace(" ", "%20", $otpdata[0]['totp_secret_b32']);
+
+
+        return $secret;
+
+    }
+
 
     /**
      * Push smarty vars for rendering otp entries
@@ -464,6 +504,13 @@ class Otp
 
         $iv = Crypt::createIV();
         $iv_b64 = base64_encode($iv);
+        
+        $iv_description = Crypt::createIV();
+        $iv_description_b64 = base64_encode($iv_description);
+
+        $iv_icon = Crypt::createIV();
+        $iv_icon_b64 = base64_encode($iv_icon);
+
         $password = base64_decode($_SESSION['otp_pwd_hash']);
 
         try {
@@ -476,10 +523,10 @@ class Otp
             die("Base32.decode failed with " . $e->getMessage());
         }
         $otpsecret_crypt_b64 = Crypt::encrypt_base64($otpsecret, $password, $iv);
-        $description = Crypt::encrypt_base64(substr($_POST['description'], 0, self::DESCRIPTION_LENGTH), $password, $iv);
-        $icon = Crypt::encrypt_base64('', $password, $iv);
+        $description = Crypt::encrypt_base64(substr($_POST['description'], 0, self::DESCRIPTION_LENGTH), $password, $iv_description);
+        $icon = Crypt::encrypt_base64('', $password, $iv_icon);
 
-        Db::dbStoreTOTPEntry($description, $icon, $otpsecret_crypt_b64, $iv_b64);
+        Db::dbStoreTOTPEntry($description, $icon, $otpsecret_crypt_b64, $iv_b64, $iv_icon_b64, $iv_description_b64, Version::TOKENVERSION);
 
         Otp::relocate("index.php?hint=".urlencode("Entry added"));
 
@@ -512,14 +559,19 @@ class Otp
                 }
             }
 
+            $cmp = static fn($a, $b): int =>
+                strnatcasecmp((string)$a, (string)$b) ?: strcmp((string)$a, (string)$b);
+
             switch ($order) {
                 case 'SORT_ASC':
                     //echo "ASC";
-                    asort($sortable_array);
+                    #asort($sortable_array);
+                    uasort($sortable_array, $cmp);
                     break;
                 case 'SORT_DESC':
                     //echo "DESC";
-                    arsort($sortable_array);
+                    #arsort($sortable_array);
+                    uasort($sortable_array, static fn($a, $b): int => $cmp($b, $a));
                     break;
             }
 
